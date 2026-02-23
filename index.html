@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>FPV Range Calculator (Battery + Speed + Reserve)</title>
+  <style>
+    :root { --bg:#0b0d10; --card:#121622; --text:#e9eef7; --muted:#9aa7bd; --line:#243047; --good:#59d98e; --warn:#ffcc66; --bad:#ff6b6b; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; background:var(--bg); color:var(--text); }
+    .wrap { max-width: 980px; margin: 24px auto; padding: 0 16px; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    p.sub { margin: 0 0 18px; color: var(--muted); line-height:1.35; }
+    .grid { display:grid; grid-template-columns: 1fr; gap: 14px; }
+    @media (min-width: 900px){ .grid { grid-template-columns: 1.1fr 0.9fr; } }
+    .card { background:var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+    .row { display:grid; grid-template-columns: 1fr; gap: 10px; margin-top: 12px; }
+    @media (min-width: 640px){ .row { grid-template-columns: 1fr 1fr; } }
+    label { display:block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    input, select { width: 100%; box-sizing: border-box; padding: 10px 10px; border-radius: 10px; border: 1px solid var(--line); background:#0d111b; color: var(--text); }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .toggle { display:flex; gap:10px; align-items:center; margin-top: 6px; }
+    .toggle input { width: 18px; height: 18px; }
+    .hr { height:1px; background: var(--line); margin: 14px 0; }
+    .btns { display:flex; flex-wrap:wrap; gap:10px; margin-top: 12px; }
+    button { cursor:pointer; border:1px solid var(--line); background:#0d111b; color:var(--text); border-radius: 12px; padding: 10px 12px; }
+    button.primary { border-color:#2c3d66; background:#101a33; }
+    .out { display:grid; gap:10px; }
+    .kpi { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background:#0d111b; }
+    .kpi .name { font-size: 12px; color: var(--muted); }
+    .kpi .val { font-size: 20px; margin-top: 4px; }
+    .kpi .mini { font-size: 12px; color: var(--muted); margin-top: 4px; line-height:1.35; }
+    .badge { display:inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; margin-left: 8px; border:1px solid var(--line); color:var(--muted); }
+    .good { color: var(--good); border-color: rgba(89,217,142,.35); }
+    .warn { color: var(--warn); border-color: rgba(255,204,102,.35); }
+    .bad  { color: var(--bad);  border-color: rgba(255,107,107,.35); }
+    .note { font-size: 12px; color: var(--muted); line-height:1.45; }
+    .small { font-size: 12px; color: var(--muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>FPV Distance Calculator</h1>
+    <p class="sub">
+      Enter your battery + consumption + cruise speed. This estimates a <span class="mono">safe</span> one-way distance using reserves and an outbound fraction.
+      (Fact: battery doesn’t change RF range directly; it changes time aloft, which changes distance.)
+    </p>
+
+    <div class="grid">
+      <!-- INPUTS -->
+      <div class="card">
+        <div class="row">
+          <div>
+            <label>Battery capacity (mAh)</label>
+            <input id="batteryMah" type="number" min="1" step="1" value="750" />
+            <div class="hint">Example: 750</div>
+          </div>
+          <div>
+            <label>Plan to use (%)</label>
+            <input id="usablePercent" type="number" min="10" max="100" step="1" value="80" />
+            <div class="hint">80% = leave ~20% reserve (recommended)</div>
+          </div>
+        </div>
+
+        <div class="hr"></div>
+
+        <div class="row">
+          <div>
+            <label>How will you enter consumption?</label>
+            <select id="consumptionMode">
+              <option value="mah_per_min" selected>mAh per minute (from OSD)</option>
+              <option value="amps">Average current (A)</option>
+            </select>
+            <div class="hint">Most accurate is mAh/min from a real cruise test.</div>
+          </div>
+          <div id="mahPerMinWrap">
+            <label>Cruise consumption (mAh/min)</label>
+            <input id="mahPerMin" type="number" min="1" step="1" value="120" />
+            <div class="hint">Typical small quads: ~90–180 mAh/min depending on build & style</div>
+          </div>
+          <div id="ampsWrap" style="display:none;">
+            <label>Average current draw (A)</label>
+            <input id="amps" type="number" min="0.1" step="0.1" value="8.0" />
+            <div class="hint">Needs average voltage to convert to mAh/min.</div>
+          </div>
+        </div>
+
+        <div class="row" id="voltageRow" style="display:none;">
+          <div>
+            <label>Average pack voltage during cruise (V)</label>
+            <input id="avgVoltage" type="number" min="5" step="0.1" value="14.8" />
+            <div class="hint">4S ~14–15V, 2S ~7–8V (average under load)</div>
+          </div>
+          <div>
+            <label>Battery capacity check</label>
+            <input id="capCheck" type="text" readonly value="(auto)" />
+            <div class="hint">Just a helper; doesn’t affect calculations.</div>
+          </div>
+        </div>
+
+        <div class="hr"></div>
+
+        <div class="row">
+          <div>
+            <label>Average cruise speed (m/s)</label>
+            <input id="speed" type="number" min="1" step="0.1" value="10" />
+            <div class="hint">10 m/s ≈ 22 mph</div>
+          </div>
+          <div>
+            <label>Outbound fraction of safe time (%)</label>
+            <input id="outboundPercent" type="number" min="10" max="60" step="1" value="40" />
+            <div class="hint">40% is conservative (return + search + wind margin)</div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label>Wind (optional)</label>
+            <select id="windMode">
+              <option value="none" selected>Ignore wind (simple)</option>
+              <option value="head_out_tail_back">Headwind out / tailwind back (worst case)</option>
+              <option value="tail_out_head_back">Tailwind out / headwind back (dangerous return)</option>
+            </select>
+            <div class="hint">Wind affects ground speed. Headwind on return is the risky one.</div>
+          </div>
+          <div>
+            <label>Wind speed (m/s)</label>
+            <input id="windSpeed" type="number" min="0" step="0.1" value="0" />
+            <div class="hint">Example: 3 m/s ≈ 7 mph</div>
+          </div>
+        </div>
+
+        <div class="toggle">
+          <input id="showAdvanced" type="checkbox" />
+          <label for="showAdvanced" style="margin:0;">Show advanced safety checks</label>
+        </div>
+
+        <div id="advancedBox" style="display:none; margin-top: 10px;">
+          <div class="row">
+            <div>
+              <label>Minimum return time reserve (seconds)</label>
+              <input id="returnReserveSec" type="number" min="0" step="5" value="20" />
+              <div class="hint">Extra buffer for “finding home” and unexpected hover/loiter.</div>
+            </div>
+            <div>
+              <label>Video/control “turn back” LQ threshold (informational)</label>
+              <input id="lqThreshold" type="number" min="0" max="100" step="1" value="70" />
+              <div class="hint">Not used in math; reminder for a conservative decision point.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="btns">
+          <button class="primary" id="calcBtn">Calculate</button>
+          <button id="resetBtn">Reset to defaults</button>
+          <button id="shareBtn">Copy shareable link</button>
+        </div>
+
+        <div class="hr"></div>
+        <div class="note">
+          <b>How to get mAh/min (most accurate):</b> fly 60–90 seconds at steady cruise, land, read “mAh used” in OSD/Blackbox, then divide by minutes flown.
+        </div>
+      </div>
+
+      <!-- OUTPUTS -->
+      <div class="card">
+        <div class="out">
+          <div class="kpi">
+            <div class="name">Usable capacity</div>
+            <div class="val" id="usableCap">—</div>
+            <div class="mini">Based on battery mAh × planned use %.</div>
+          </div>
+
+          <div class="kpi">
+            <div class="name">Safe total flight time</div>
+            <div class="val" id="safeTime">—</div>
+            <div class="mini" id="safeTimeMini">—</div>
+          </div>
+
+          <div class="kpi">
+            <div class="name">Recommended outbound time</div>
+            <div class="val" id="outTime">—</div>
+            <div class="mini">Outbound fraction of safe time.</div>
+          </div>
+
+          <div class="kpi">
+            <div class="name">Estimated safe one-way distance</div>
+            <div class="val" id="oneWay">—</div>
+            <div class="mini" id="windMini">—</div>
+          </div>
+
+          <div class="kpi">
+            <div class="name">Estimated round-trip distance (out + back)</div>
+            <div class="val" id="roundTrip">—</div>
+            <div class="mini">Assumes you turn back at the recommended outbound time.</div>
+          </div>
+
+          <div class="kpi">
+            <div class="name">Risk check</div>
+            <div class="val" id="risk">—</div>
+            <div class="mini" id="riskMini">—</div>
+          </div>
+
+          <div class="hr"></div>
+
+          <div class="small">
+            <div><b>Tip:</b> If your video degrades before control (common), treat video quality as your real range limit.</div>
+            <div style="margin-top:8px;"><b>Opinion:</b> For tiny quads, planning conservatively beats “max range” runs. Wind and voltage sag can turn a safe outbound leg into a forced landing.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  function clamp(n, min, max){ return Math.max(min, Math.min(max, n)); }
+
+  function fmtTime(seconds){
+    if (!isFinite(seconds) || seconds < 0) return "—";
+    const m = Math.floor(seconds / 60);
+    const s = Math.round(seconds % 60);
+    return `${m}m ${s}s`;
+  }
+
+  function fmtDist(meters){
+    if (!isFinite(meters) || meters < 0) return "—";
+    const km = meters / 1000;
+    const mi = meters / 1609.344;
+    if (km < 1) return `${Math.round(meters)} m (${mi.toFixed(2)} mi)`;
+    return `${km.toFixed(2)} km (${mi.toFixed(2)} mi)`;
+  }
+
+  function consumptionToMahPerMin(){
+    const mode = $("consumptionMode").value;
+    if (mode === "mah_per_min"){
+      return parseFloat($("mahPerMin").value);
+    }
+    const A = parseFloat($("amps").value);
+    return A * 1000 / 60;
+  }
+
+  function getGroundSpeeds(airspeed, wind, windMode){
+    if (windMode === "none" || wind <= 0){
+      return [airspeed, airspeed];
+    }
+    if (windMode === "head_out_tail_back"){
+      return [Math.max(0.1, airspeed - wind), airspeed + wind];
+    }
+    if (windMode === "tail_out_head_back"){
+      return [airspeed + wind, Math.max(0.1, airspeed - wind)];
+    }
+    return [airspeed, airspeed];
+  }
+
+  function calc(){
+    const batteryMah = Math.max(1, parseFloat($("batteryMah").value));
+    const usablePercent = clamp(parseFloat($("usablePercent").value), 10, 100);
+    const outboundPercent = clamp(parseFloat($("outboundPercent").value), 10, 60);
+    const speed = Math.max(0.1, parseFloat($("speed").value));
+    const windMode = $("windMode").value;
+    const windSpeed = Math.max(0, parseFloat($("windSpeed").value || "0"));
+
+    const returnReserveSec = $("showAdvanced").checked ? Math.max(0, parseFloat($("returnReserveSec").value)) : 0;
+
+    const usableMah = batteryMah * (usablePercent / 100);
+    const mahPerMin = Math.max(1, consumptionToMahPerMin());
+
+    const safeTotalMin = usableMah / mahPerMin;
+    const safeTotalSec = safeTotalMin * 60;
+
+    const outSec = safeTotalSec * (outboundPercent / 100);
+    const outSecAdj = Math.max(0, outSec - returnReserveSec);
+
+    const [outSpeed, backSpeed] = getGroundSpeeds(speed, windSpeed, windMode);
+
+    const oneWayMeters = outSpeed * outSecAdj;
+    const backSec = oneWayMeters / backSpeed;
+    const plannedTotalSec = outSecAdj + backSec;
+    const roundTripMeters = oneWayMeters * 2;
+
+    let badge = "good";
+    let label = "LOW";
+    let riskText = "This is a conservative plan if your consumption estimate is accurate and you maintain line-of-sight.";
+    if (plannedTotalSec > safeTotalSec){
+      badge = "bad"; label = "HIGH";
+      riskText = "Your planned out+back time exceeds your safe total time. Reduce outbound %, increase reserve, or improve efficiency.";
+    } else if (plannedTotalSec > safeTotalSec * 0.9){
+      badge = "warn"; label = "MED";
+      riskText = "You’re using >90% of your safe time budget. Any wind, hover, or inefficiency could force a landing.";
+    }
+
+    let windNote = "Wind ignored.";
+    if (windMode !== "none" && windSpeed > 0){
+      windNote = `Wind modeled: out ${outSpeed.toFixed(1)} m/s, back ${backSpeed.toFixed(1)} m/s.`;
+      if (windMode === "tail_out_head_back"){
+        windNote += " Returning into headwind is the risky case.";
+        if (badge === "good") { badge = "warn"; label = "MED"; }
+      }
+    }
+
+    $("usableCap").textContent = `${Math.round(usableMah)} mAh`;
+    $("safeTime").textContent = fmtTime(safeTotalSec);
+    $("safeTimeMini").textContent = `Using ${Math.round(usablePercent)}% of ${Math.round(batteryMah)} mAh at ~${Math.round(mahPerMin)} mAh/min.`;
+
+    $("outTime").textContent = fmtTime(outSecAdj);
+    $("oneWay").textContent = fmtDist(oneWayMeters);
+    $("windMini").textContent = windNote;
+
+    $("roundTrip").textContent = fmtDist(roundTripMeters);
+
+    $("risk").innerHTML = `${label} <span class="badge ${badge}">${badge.toUpperCase()}</span>`;
+    $("riskMini").textContent = `${riskText} Planned total: ${fmtTime(plannedTotalSec)} (back leg: ${fmtTime(backSec)}).`;
+  }
+
+  function setModeUI(){
+    const mode = $("consumptionMode").value;
+    const showMah = mode === "mah_per_min";
+    $("mahPerMinWrap").style.display = showMah ? "" : "none";
+    $("ampsWrap").style.display = showMah ? "none" : "";
+    $("voltageRow").style.display = showMah ? "none" : "";
+    if (!showMah){
+      $("capCheck").value = "mAh/min = A × 1000 ÷ 60";
+    }
+  }
+
+  function setAdvancedUI(){
+    $("advancedBox").style.display = $("showAdvanced").checked ? "" : "none";
+  }
+
+  function resetDefaults(){
+    $("batteryMah").value = 750;
+    $("usablePercent").value = 80;
+    $("consumptionMode").value = "mah_per_min";
+    $("mahPerMin").value = 120;
+    $("amps").value = 8.0;
+    $("avgVoltage").value = 14.8;
+    $("speed").value = 10;
+    $("outboundPercent").value = 40;
+    $("windMode").value = "none";
+    $("windSpeed").value = 0;
+    $("showAdvanced").checked = false;
+    $("returnReserveSec").value = 20;
+    $("lqThreshold").value = 70;
+    setModeUI();
+    setAdvancedUI();
+    calc();
+  }
+
+  function copyShareLink(){
+    const params = new URLSearchParams({
+      b: $("batteryMah").value,
+      u: $("usablePercent").value,
+      m: $("consumptionMode").value,
+      c: $("mahPerMin").value,
+      a: $("amps").value,
+      v: $("avgVoltage").value,
+      s: $("speed").value,
+      o: $("outboundPercent").value,
+      w: $("windMode").value,
+      ws: $("windSpeed").value,
+      adv: $("showAdvanced").checked ? "1" : "0",
+      rr: $("returnReserveSec").value
+    });
+    const url = `${location.origin}${location.pathname}?${params.toString()}`;
+    navigator.clipboard.writeText(url).then(() => alert("Link copied to clipboard."));
+  }
+
+  function loadFromQuery(){
+    const q = new URLSearchParams(location.search);
+    if (!q.size) return;
+    const setIf = (id, key) => { if (q.has(key)) $(id).value = q.get(key); };
+    setIf("batteryMah", "b");
+    setIf("usablePercent", "u");
+    if (q.has("m")) $("consumptionMode").value = q.get("m");
+    setIf("mahPerMin", "c");
+    setIf("amps", "a");
+    setIf("avgVoltage", "v");
+    setIf("speed", "s");
+    setIf("outboundPercent", "o");
+    if (q.has("w")) $("windMode").value = q.get("w");
+    setIf("windSpeed", "ws");
+    if (q.has("adv")) $("showAdvanced").checked = q.get("adv") === "1";
+    setIf("returnReserveSec", "rr");
+  }
+
+  $("consumptionMode").addEventListener("change", () => { setModeUI(); calc(); });
+  $("showAdvanced").addEventListener("change", () => { setAdvancedUI(); calc(); });
+
+  [
+    "batteryMah","usablePercent","mahPerMin","amps","avgVoltage",
+    "speed","outboundPercent","windMode","windSpeed","returnReserveSec"
+  ].forEach(id => $(id).addEventListener("input", calc));
+
+  $("calcBtn").addEventListener("click", calc);
+  $("resetBtn").addEventListener("click", resetDefaults);
+  $("shareBtn").addEventListener("click", copyShareLink);
+
+  loadFromQuery();
+  setModeUI();
+  setAdvancedUI();
+  calc();
+</script>
+</body>
+</html>
